@@ -322,24 +322,26 @@ svg { display: block; }
 }
 .toast.in { transform: translate(-50%, 0); opacity: 1; }
 
-/* ---- Tool layer (same choreography as the Den's Workshop) ---- */
+/* ---- Tool layer ----
+   Opens like an Android app: grows a little from where you tapped and fades
+   in. The loading card only appears if the tool is slow to paint. */
 .tool-layer { position: fixed; inset: 0; z-index: 60; display: flex; background: var(--bg); }
+.tool-layer.gone { pointer-events: none; }
 .tool-stage { position: relative; flex: 1; overflow: hidden; }
 .tool-frame {
   position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block;
   background: var(--bg);
-  opacity: 0; transition: opacity 280ms var(--ease);
+  opacity: 0; transition: opacity 140ms var(--ease);
 }
 .tool-layer.ready .tool-frame { opacity: 1; }
-.tool-layer.ready.saving .tool-frame { opacity: 0.12; }
 .tool-card {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   pointer-events: none;
-  transition: opacity 280ms var(--ease), transform 280ms var(--ease);
+  opacity: 0; transition: opacity 180ms var(--ease);
 }
-.tool-layer.ready .tool-card { opacity: 0; transform: scale(0.97); }
-.tool-layer.ready.saving .tool-card { opacity: 1; transform: none; }
+.tool-layer.slow .tool-card { opacity: 1; }
+.tool-layer.ready .tool-card { opacity: 0; transition-duration: 120ms; }
 .tool-card-icon { width: 48px; height: 48px; color: var(--accent, var(--fox)); animation: cardBreathe 1.6s ease-in-out infinite; }
 .tool-card-icon img, .tool-card-icon svg { width: 100%; height: 100%; object-fit: contain; }
 .tool-card-name { font-weight: 700; font-size: 15px; letter-spacing: 3px; text-transform: uppercase; }
@@ -714,7 +716,7 @@ svg { display: block; }
     const tile = el('button', {
       class: 'tile' + (fresh.has(t.id) ? ' fresh' : ''),
       style: { '--i': i, '--accent': t.accent || 'var(--fox)' },
-      'aria-label': t.name
+      'aria-label': t.name, 'data-id': t.id
     },
       el('span', { class: 'tile-icon' }, iconNode(t)),
       inhabited ? el('span', { class: 'tile-pip', title: 'Has saved data' }) : null,
@@ -1271,8 +1273,18 @@ svg { display: block; }
   let lastX = innerWidth / 2, lastY = innerHeight / 2;
   document.addEventListener('pointerdown', (e) => { lastX = e.clientX; lastY = e.clientY; }, true);
 
-  const circle = (x, y, r) => 'circle(' + r + 'px at ' + x + 'px ' + y + 'px)';
-  const farthest = (x, y) => Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 24;
+  // Material's emphasized curves: quick to start on the way in, quick to
+  // finish on the way out.
+  const EASE_IN = 'cubic-bezier(0.05, 0.7, 0.1, 1)';
+  const EASE_OUT = 'cubic-bezier(0.3, 0, 0.8, 0.15)';
+  const draining = new Set();   // tools closed on screen, still saving out of sight
+  // The window grows out of the tile and shrinks back into it, by clipping.
+  // Never by scaling: a transformed parent can leave a tool's taps landing
+  // in the wrong place for a moment.
+  const insetOf = (r) => 'inset(' + Math.max(0, r.top) + 'px ' + Math.max(0, innerWidth - r.right) + 'px ' +
+    Math.max(0, innerHeight - r.bottom) + 'px ' + Math.max(0, r.left) + 'px)';
+  const spotRect = (x, y) => ({ left: x - 28, right: x + 28, top: y - 28, bottom: y + 28 });
+  const drains = new Map();     // id -> promise, done when that tool has saved
 
   async function frameSrc(t) {
     if (NATIVE) return { src: toolOrigin(t.id) + '/' };
@@ -1294,10 +1306,14 @@ svg { display: block; }
     opening = true;
     closeSheet(true);
     let ox = lastX, oy = lastY;
+    let from = null;
     if (fromNode && fromNode.getBoundingClientRect) {
       const r = fromNode.getBoundingClientRect();
+      from = r;
       if (!(lastX >= r.left && lastX <= r.right && lastY >= r.top && lastY <= r.bottom)) { ox = r.left + r.width / 2; oy = r.top + r.height / 2; }
     }
+    // Reopened before the last visit finished saving: let it finish first.
+    if (drains.has(id)) await drains.get(id);
     const src = await frameSrc(t);
     opening = false;
     if (!src) { toast(t.name + '’s file is missing'); return; }
@@ -1324,23 +1340,29 @@ svg { display: block; }
       click: (opts && opts.click) || null };
     const S = toolSt;
 
-    fr.addEventListener('load', () => {
-      if (toolSt !== S) return;
+    // Shown as soon as the tool has painted (the shim says so), or at the
+    // latest when it finishes loading. Slow ones get the card meanwhile.
+    S.markReady = () => {
+      if (toolSt !== S || S.ready) return;
       S.ready = true;
-      requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('ready')));
-    }, { once: true });
+      clearTimeout(S.slowT);
+      layer.classList.add('ready');
+    };
+    fr.addEventListener('load', () => requestAnimationFrame(S.markReady), { once: true });
+    S.slowT = setTimeout(() => { if (!S.ready) layer.classList.add('slow'); }, 350);
 
     document.body.append(layer);
     history.pushState({ vivarium: 'tool' }, '');
 
-    if (reduced()) layer.classList.add('in');
-    else {
-      layer.animate(
-        [{ clipPath: circle(ox, oy, 6) }, { clipPath: circle(ox, oy, farthest(ox, oy)) }],
-        { duration: 560, easing: 'cubic-bezier(0.6, 0, 0.2, 1)', fill: 'forwards' }
-      ).finished.then((a) => { a.cancel(); }).catch(() => {});
+    if (!reduced()) {
+      layer.animate([{ clipPath: insetOf(from || spotRect(ox, oy)) }, { clipPath: 'inset(0px 0px 0px 0px)' }],
+        { duration: 250, easing: EASE_IN });
+      layer.animate([{ opacity: 0 }, { opacity: 1, offset: 0.45 }, { opacity: 1 }], { duration: 250, easing: 'linear' });
+      $app.style.transformOrigin = ox + 'px ' + oy + 'px';
+      $app.animate([{ opacity: 1, transform: 'none' }, { opacity: 0.4, transform: 'scale(0.97)' }],
+        { duration: 240, easing: EASE_IN });
     }
-    setTimeout(() => { if (toolSt === S) $app.style.visibility = 'hidden'; }, reduced() ? 50 : 600);
+    setTimeout(() => { if (toolSt === S) $app.style.visibility = 'hidden'; }, reduced() ? 0 : 240);
 
     const V = plug('Vivarium');
     if (NATIVE && V && t.immersive) V.setImmersive({ on: true }).catch(() => {});
@@ -1370,7 +1392,7 @@ svg { display: block; }
     S.closing = true;
 
     // A tool that already says saving failed gets a chance to keep you.
-    const st = S.ready ? await ask(S, 'status', 500) : null;
+    const st = S.ready ? await ask(S, 'status', 300) : null;
     if (st && st.failing) {
       const go = await popup(S.t.name + ' can’t save',
         S.t.name + ' says its last changes did not save. Leaving now could lose them. Export from its menu first.',
@@ -1382,15 +1404,6 @@ svg { display: block; }
       }
     }
 
-    // Save first. Only show "saving" if it actually takes a moment.
-    let flushed = null;
-    if (S.ready) {
-      const showT = setTimeout(() => { S.label.textContent = 'saving'; S.layer.classList.add('saving'); }, 160);
-      flushed = await ask(S, 'flush', 3200);
-      clearTimeout(showT);
-    }
-    if (flushed && typeof flushed.bytes === 'number') S.t.usage = flushed.bytes;
-
     const V = plug('Vivarium');
     if (NATIVE && V) {
       if (S.t.immersive) V.setImmersive({ on: false }).catch(() => {});
@@ -1398,23 +1411,57 @@ svg { display: block; }
       V.setOpenTool({ id: null }).catch(() => {});
     } else if (S.wakeSentinel) { try { S.wakeSentinel.release(); } catch (e) {} }
 
+    /* Leave now. The tool keeps running out of sight until it has saved,
+       so the shelf is back at once instead of after the save. */
+    clearTimeout(S.slowT);
+    toolSt = null;
+    draining.add(S);
+    S.layer.classList.add('gone');
     $app.style.visibility = '';
-    saveLibrary();
     render();
-    const finish = () => {
+    haptic(8);
+
+    let vis = Promise.resolve();
+    if (!reduced()) {
+      // Back into its tile, which is likely first on the shelf now.
+      const tile = $app.querySelector('.tile[data-id="' + S.t.id + '"]');
+      const r = tile ? tile.getBoundingClientRect() : spotRect(innerWidth / 2, innerHeight / 2);
+      const ox = (r.left + r.right) / 2, oy = (r.top + r.bottom) / 2;
+      S.layer.getAnimations().forEach((a) => a.cancel());
+      $app.style.transformOrigin = ox + 'px ' + oy + 'px';
+      vis = Promise.all([
+        S.layer.animate([{ clipPath: 'inset(0px 0px 0px 0px)', opacity: 1 }, { opacity: 1, offset: 0.55 }, { clipPath: insetOf(r), opacity: 0 }],
+          { duration: 200, easing: EASE_OUT, fill: 'forwards' }).finished,
+        $app.animate([{ opacity: 0.4, transform: 'scale(0.97)' }, { opacity: 1, transform: 'none' }],
+          { duration: 230, easing: EASE_IN }).finished
+      ]).then(() => {
+        if (tile && tile.isConnected) tile.animate([{ transform: 'scale(0.96)' }, { transform: 'none' }], { duration: 200, easing: EASE_IN });
+      }).catch(() => {});
+    } else {
+      S.layer.style.opacity = '0';
+    }
+
+    const drain = (async () => {
+      let flushed = null;
+      if (S.ready) {
+        const slow = setTimeout(() => toast('Saving ' + S.t.name + '…', 2400), 900);
+        flushed = await ask(S, 'flush', 3200);
+        clearTimeout(slow);
+      }
+      if (flushed && typeof flushed.bytes === 'number') S.t.usage = flushed.bytes;
+      saveLibrary();
+      await vis;
       S.layer.remove();
       if (S.blobUrl) { try { URL.revokeObjectURL(S.blobUrl); } catch (e) {} }
-      if (toolSt === S) toolSt = null;
-      const w = closeWaiters; closeWaiters = [];
-      w.forEach((f) => f());
-    };
-    haptic(8);
-    if (reduced()) { finish(); return; }
-    S.layer.getAnimations().forEach((a) => a.cancel());
-    S.layer.animate(
-      [{ clipPath: circle(S.ox, S.oy, farthest(S.ox, S.oy)) }, { clipPath: circle(S.ox, S.oy, 6) }],
-      { duration: 420, easing: 'cubic-bezier(0.4, 0, 0.8, 0.2)', fill: 'forwards' }
-    ).finished.then(finish, finish);
+      draining.delete(S);
+      drains.delete(S.t.id);
+      if (!toolSt) render();   // the saved-data mark may have changed
+    })();
+    drains.set(S.t.id, drain);
+
+    await vis;
+    const w = closeWaiters; closeWaiters = [];
+    w.forEach((f) => f());
   }
 
   // Leave through history, so the tool's own back stack unwinds properly.
@@ -1443,11 +1490,18 @@ svg { display: block; }
       return;
     }
 
-    const S = toolSt;
-    if (!S || e.source !== S.fr.contentWindow) return;
+    let S = toolSt;
+    if (!S || e.source !== S.fr.contentWindow) {
+      // A tool closed on screen but still saving may answer, report or export. Nothing else.
+      S = [...draining].find((d) => d.fr.contentWindow === e.source);
+      if (!S || !/^(flushed|status|usage|file|file-failed)$/.test(m.t)) return;
+    }
     if (NATIVE && e.origin !== toolOrigin(S.t.id)) return;
 
     switch (m.t) {
+      case 'painted':
+        if (S.markReady) S.markReady();
+        break;
       case 'hello':
         try { e.source.postMessage({ vv: 1, t: 'init', native: NATIVE, perms: permsOf(S.t) }, NATIVE ? e.origin : '*'); } catch (err) {}
         if (S.click) { const c = S.click; S.click = null; tell(S, Object.assign({ t: 'nclick' }, c)); }
