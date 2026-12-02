@@ -485,4 +485,10 @@
 
   window.addEventListener('load', () => setTimeout(reportUsage, 1200), { once: true });
   send({ t: 'hello' });
+
+  // First frame on screen: the launcher shows the tool now rather than
+  // waiting for every font and picture to finish loading.
+  const painted = () => requestAnimationFrame(() => requestAnimationFrame(() => send({ t: 'painted' })));
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', painted, { once: true });
+  else painted();
 })();
