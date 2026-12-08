@@ -195,6 +195,16 @@ public class VivariumPlugin extends Plugin {
     public void setOpenTool(PluginCall call) {
         String id = call.getString("id");
         openTool = okId(id) ? id : null;
+        // The shelf's scrollbar is drawn by the WebView itself, so a swipe that
+        // a tool doesn't use can still flash it over the tool. Off while one is up.
+        final boolean bars = openTool == null;
+        final Activity a = getActivity();
+        if (a != null && getBridge() != null) a.runOnUiThread(() -> {
+            android.webkit.WebView wv = getBridge().getWebView();
+            if (wv == null) return;
+            wv.setVerticalScrollBarEnabled(bars);
+            wv.setHorizontalScrollBarEnabled(bars);
+        });
         call.resolve();
     }
 
