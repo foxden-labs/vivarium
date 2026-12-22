@@ -33,6 +33,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(VivariumPlugin.class);
+        WebGpu.apply(getApplicationContext());
         super.onCreate(savedInstanceState);
         if (bridge == null) return;
 

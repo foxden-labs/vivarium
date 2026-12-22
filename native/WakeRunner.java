@@ -46,6 +46,7 @@ final class WakeRunner {
         if (grant == null || !grant.optBoolean("wake", false)) { done.done(false); return; }
         final String origin = "https://" + id + ToolServer.SUFFIX;
 
+        WebGpu.apply(app);
         final WebView wv;
         try { wv = new WebView(app); } catch (Throwable t) { done.done(false); return; }
         final boolean[] over = { false };

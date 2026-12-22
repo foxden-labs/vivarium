@@ -37,6 +37,7 @@ import org.json.JSONObject;
  *   setKeepAwake     screen stays on (a tool asked for a wake lock)
  *   setImmersive     hide the system bars while a tool is open
  *   openExternal     a link a tool wants opened in the real browser
+ *   webgpuState, setWebgpu, restart        the experimental WebGPU switch (WebGpu)
  *
  * And the abilities a tool can be allowed, which the shelf asks for on the
  * tool's behalf after checking its grants (tools themselves can't reach
@@ -309,6 +310,34 @@ public class VivariumPlugin extends Plugin {
             } catch (Exception ignored) {}
         }
         call.resolve();
+    }
+
+    /* ----- experimental WebGPU ----- */
+
+    @PluginMethod
+    public void webgpuState(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("supported", WebGpu.supported());
+        r.put("on", WebGpu.on(getContext()));
+        r.put("active", WebGpu.active());
+        r.put("tripped", WebGpu.takeTripped(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void setWebgpu(PluginCall call) {
+        WebGpu.set(getContext(), Boolean.TRUE.equals(call.getBoolean("on", false)));
+        call.resolve();
+    }
+
+    /** The engine reads its switches once per process, so a change needs a fresh one. */
+    @PluginMethod
+    public void restart(PluginCall call) {
+        final Activity a = getActivity();
+        a.runOnUiThread(() -> {
+            a.startActivity(Intent.makeRestartActivityTask(a.getComponentName()));
+            Runtime.getRuntime().exit(0);
+        });
     }
 
     @PluginMethod
