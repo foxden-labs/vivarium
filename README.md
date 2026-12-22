@@ -167,6 +167,17 @@ Android runs the schedule, every 15 minutes at the most. It stretches that when 
 - Download images, fonts or video when rendering.
 - Read more than 8 MB per page.
 
+## Experimental WebGPU
+
+Chromium refuses WebGPU on GPUs it hasn't cleared yet, Samsung Xclipse among them. Chrome has a flag to skip that check. WebView doesn't, so Vivarium has its own switch: tap the Vivarium mark on the shelf, then **Experimental WebGPU**. The app restarts to apply it, and the row says which GPU the tools got.
+
+- Off by default. If WebGPU already works on your phone, the row says so and there is nothing to turn on.
+- It applies to every tool, and to pages read with `vivarium.render`.
+- Two starts in a row that crash turn it off again.
+- It adds a switch to WebView's engine from the outside, which nobody promised would keep working. If a WebView update breaks it, the row says that too.
+
+If you share a tool that uses WebGPU, give it a WebGL2 fallback. Other people's phones won't have this on.
+
 ## Saving on close
 
 When a tool closes, Vivarium fires `pagehide` in it and waits.
@@ -239,12 +250,13 @@ native/Abilities.java       reading other sites (fetch, render)
 native/Notifier.java        notifications, one channel per tool
 native/WakeJob.java         the background schedule
 native/WakeRunner.java      runs one tool in a hidden WebView
+native/WebGpu.java          the experimental WebGPU switch
 native/MainActivity.java
 assets/                     icon and splash sources
 .github/workflows/android.yml
 ```
 
-The Android project is generated fresh by Capacitor on every build. The workflow copies `native/` into it, checks all nine files arrived, and patches the manifest.
+The Android project is generated fresh by Capacitor on every build. The workflow copies `native/` into it and patches the manifest.
 
 ## License
 

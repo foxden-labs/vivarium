@@ -630,6 +630,7 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M12 8v4l3 2"/></svg>',
     keys: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="4" y="10" width="16" height="10"/><path d="M8 10V6h8v4M12 14v2"/></svg>',
     run: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M8 5l10 7-10 7z"/></svg>',
+    gpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="6" y="6" width="12" height="12"/><path d="M10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>',
     battery: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="3" y="7" width="16" height="10"/><path d="M21 10v4M6 10v4M9 10v4"/></svg>'
   };
   const ico = (k) => svgEl(ICON[k]);
@@ -766,6 +767,55 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     if (NATIVE && V) V.openExternal({ url }).catch(() => toast('Nothing here can open that link'));
     else window.open(url, '_blank', 'noopener');
   }
+  /* ----- Experimental WebGPU -----
+     Chromium turns some GPUs away. native/WebGpu.java can let them through;
+     what the row says comes from asking for the GPU here and now. */
+  let gpuTripped = false;
+  async function gpuName() {
+    try {
+      const a = navigator.gpu && await navigator.gpu.requestAdapter();
+      if (!a) return null;
+      const i = a.info || {};
+      return [i.vendor, i.architecture || i.device].filter(Boolean).join(' ') || 'this GPU';
+    } catch (e) { return null; }
+  }
+  function gpuRow() {
+    const V = plug('Vivarium');
+    const sub = el('div', { class: 'row-sub' }, 'Checking the GPU…');
+    const sw = el('span', { class: 'switch', 'aria-hidden': 'true' });
+    let st = null, gpu = null;
+    const row = el('button', { class: 'row', disabled: true, onclick: async () => {
+      haptic(8);
+      if (gpu && !st.on) { toast('Works already, nothing to switch on'); return; }
+      const on = !st.on;
+      const go = await popup('Experimental WebGPU', on
+        ? 'Chromium hasn’t cleared this GPU for WebGPU, so it refuses it. This lets every tool use it anyway. Expect the odd glitch or crash.'
+        : 'Tools go back to what Chromium allows on this GPU.',
+        [{ label: on ? 'Turn on and restart' : 'Turn off and restart', value: true, kind: 'primary' }, { label: 'Not now', value: false }]);
+      if (!go) return;
+      try { await V.setWebgpu({ on }); } catch (e) { toast('Could not change it'); return; }
+      await Promise.all([...drains.values()]);
+      V.restart().catch(() => toast('Close and reopen Vivarium to apply it'));
+    } }, el('span', { class: 'row-ico' }, ico('gpu')),
+      el('span', { class: 'row-main' }, el('div', { class: 'row-title' }, 'Experimental WebGPU'), sub), sw);
+    if (!NATIVE || !V) { sub.textContent = 'Android only'; return row; }
+    Promise.all([V.webgpuState(), gpuName()]).then(([s, g]) => {
+      st = s; gpu = g;
+      row.classList.toggle('on', st.on);
+      row.disabled = !st.supported && !gpu;
+      sw.style.display = gpu && !st.on ? 'none' : '';
+      sub.textContent = !st.on
+        ? (gpu ? 'Works here without it · ' + gpu
+          : !st.supported ? 'Needs Android 9 or newer'
+          : gpuTripped ? 'Turned itself off after two bad starts'
+          : 'Off · Chromium blocks it on this GPU')
+        : gpu ? 'On · ' + gpu
+          : st.active ? 'On, but there is still no usable GPU'
+          : 'On, but this WebView didn’t take it';
+    }).catch(() => { sub.textContent = 'Could not check'; });
+    return row;
+  }
+
   function about() {
     const ver = el('div', { class: 'about-ver' }, appVersion ? 'v' + appVersion : '');
     const row = (k, title, sub, fn) => el('button', { class: 'row', onclick: () => { haptic(8); fn(); } },
@@ -783,6 +833,7 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
           el('span', { class: 'dim' }, 'Includes JetBrains Mono (OFL 1.1)'), el('br'),
           el('span', { class: 'dim' }, 'and Capacitor (MIT).'))),
       el('div', { style: { marginTop: '14px', borderTop: '1px solid var(--line-soft)' } },
+        gpuRow(),
         row('open', 'Source', 'github.com/foxden-labs/vivarium', () => openLink(SOURCE_URL)),
         row('doc', 'Licence', 'AGPL-3.0-or-later, full text', () => openLink(SOURCE_URL + '/blob/main/LICENSE')))
     ]);
@@ -1993,6 +2044,11 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     await Promise.all([refreshWakes(), systemNotify(false)]);
     render();
     wireNative();
+    const V = plug('Vivarium');
+    if (NATIVE && V) V.webgpuState().then((s) => {
+      gpuTripped = !!s.tripped;
+      if (gpuTripped) toast('WebGPU turned itself off after two bad starts', 4200);
+    }).catch(() => {});
     await sweepInbox();
     // Refresh what each tool holds, quietly, one at a time.
     if (NATIVE) for (const t of lib.tools.slice()) { if (toolSt) break; await probe(t.id); }
