@@ -56,7 +56,7 @@ jobs:
           mkdir -p "$DIR"
           cp native/*.java "$DIR/"
           ls -la "$DIR"
-          for f in MainActivity ToolServer ToolHostClient Inbox VivariumPlugin Abilities Notifier WakeJob WakeRunner; do
+          for f in MainActivity ToolServer ToolHostClient Inbox VivariumPlugin Abilities Notifier WakeJob WakeRunner HoldService; do
             [ -f "$DIR/$f.java" ] || { echo "::error::native/$f.java is missing"; exit 1; }
           done
 
@@ -87,8 +87,9 @@ jobs:
 
       # "Open with" and "Share" for .html files, no cloud backup of the app's
       # data (allowBackup off), and what the tool abilities need: the
-      # notification permission, the wake-up job (which survives reboots) and
-      # the battery shortcut. Warns instead of failing if the generated
+      # notification permission, the wake-up job (which survives reboots), the
+      # service that lets a tool finish after you leave, and the battery
+      # shortcut. Warns instead of failing if the generated
       # manifest ever changes shape.
       - name: Patch the manifest
         run: |
@@ -130,11 +131,21 @@ jobs:
                   src = src.replace('</application>', service + '    </application>', 1)
               else:
                   print('::warning::no </application> in the manifest, background wake-ups left out')
+          hold = (
+              '        <service android:name=".HoldService"\n'
+              '            android:foregroundServiceType="dataSync"\n'
+              '            android:exported="false" />\n'
+          )
+          if '.HoldService' not in src and '</application>' in src:
+              src = src.replace('</application>', hold + '    </application>', 1)
           perms = [
               'android.permission.POST_NOTIFICATIONS',
               'android.permission.RECEIVE_BOOT_COMPLETED',
               'android.permission.ACCESS_NETWORK_STATE',
               'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+              'android.permission.FOREGROUND_SERVICE',
+              'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+              'android.permission.WAKE_LOCK',
           ]
           add = ''.join('    <uses-permission android:name="%s" />\n' % p for p in perms if p not in src)
           if add:
