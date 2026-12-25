@@ -19,8 +19,9 @@
      saving failed. Same convention the Den uses for its Workshop tools
    - reports how much storage the tool holds
    - window.vivarium and Notification: abilities the tool can ask for (read
-     other sites, notifications, background wake-ups). Each one goes through
-     the launcher, which asks you first and remembers the answer
+     other sites, notifications, background wake-ups, finish after you leave).
+     Each one goes through the launcher, which asks you first and remembers
+     the answer
    Frames the tool opens itself on its own origin get the same treatment.
 
    Headless: when Vivarium wakes a tool in the background it loads it alone
@@ -203,7 +204,7 @@
 
   /* ----- abilities: window.vivarium and Notification ----- */
 
-  let perms = { sites: 'prompt', notifications: 'prompt', background: 'prompt' };
+  let perms = { sites: 'prompt', notifications: 'prompt', background: 'prompt', hold: 'prompt' };
   let capSeq = 0;
   const capWaits = new Map();
 
@@ -264,6 +265,29 @@
     } catch (e) { return ''; }
   }
 
+  // Everything the tool wants to finish before Android may freeze it. The
+  // native side knows only one hold per tool; this counts the reasons.
+  const holds = new Set();
+  let holding = null;
+  function hold(text, o) {
+    if (HEADLESS) return Promise.reject(failure('unsupported', 'nothing to hold open in the background'));
+    const h = { stop: o && typeof o.onStop === 'function' ? o.onStop : null };
+    holds.add(h);
+    const release = () => {
+      if (!holds.delete(h) || holds.size) return;
+      const was = holding; holding = null;
+      if (was) was.then(() => { if (!holds.size) return call('hold', { on: false }); }).catch(() => {});
+    };
+    if (!holding) holding = call('hold', { on: true, text: String(text || '').slice(0, 80) });
+    const mine = holding;
+    return mine.then(() => ({ release }), (e) => { holds.delete(h); if (holding === mine) holding = null; throw e; });
+  }
+  function holdStopped() {
+    const all = [...holds];
+    holds.clear(); holding = null;
+    all.forEach((h) => { if (h.stop) { try { h.stop(); } catch (e) {} } });
+  }
+
   const wakeFns = [];
   const clickFns = [];
   const unclaimed = [];
@@ -278,7 +302,7 @@
   }
 
   const api = {
-    version: 1,
+    version: 2,
     headless: HEADLESS,
     fetch(url, o) {
       o = o || {};
@@ -317,6 +341,7 @@
       stop() { return call('wake-stop'); },
       get() { return call('wake-get'); }
     }),
+    hold,
     onWake(fn) { if (typeof fn === 'function') wakeFns.push(fn); },
     onNotificationClick(fn) {
       if (typeof fn !== 'function') return;
@@ -457,6 +482,8 @@
     } else if (m.t === 'wake') {
       await runWake({ reason: m.reason || 'schedule', network: m.network || null, headless: false });
       send({ t: 'woke' });
+    } else if (m.t === 'hold-stop') {
+      holdStopped();
     } else if (m.t === 'nclick') {
       clicked(m);
     } else if (m.t === 'status') {
