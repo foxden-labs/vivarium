@@ -29,7 +29,7 @@ Keep expectations in check. The tool works for me, and I'll mostly fix what does
 - Shows them as tiles. Tap to open, hold for options.
 - Runs each tool full screen, with no browser bars.
 - Gives each tool its own storage. Tools cannot see each other's data.
-- Can give a tool abilities a web page doesn't have: reading other sites, notifications, waking up in the background. Only if you say yes, per tool.
+- Can give a tool abilities a web page doesn't have: reading other sites, notifications, waking up in the background, finishing something after you leave. Only if you say yes, per tool.
 
 No ads. No tracking. No account. Vivarium never connects to anything on its own. Tools can, if they are written to, and a tool you allow can read other sites through it.
 
@@ -73,7 +73,7 @@ Hold a tile.
 |---|---|
 | Update from file | Swaps the file. Saved data stays. |
 | Rename | Changes the label only. |
-| Permissions | What the tool may do beyond a web page: read other sites, notifications, background. Change or reset any answer. |
+| Permissions | What the tool may do beyond a web page: read other sites, notifications, finish after you leave, background. Change or reset any answer. |
 | Hide system bars | Status and navigation bars hidden while the tool is open. Swipe from an edge to show them. |
 | Pin to home screen | Home screen icon that opens straight into the tool. |
 | Save a copy | Writes the `.html` to `Documents/Vivarium/`. |
@@ -113,6 +113,7 @@ A tool can ask for more than a web page gets. The first time it does, Vivarium a
 |---|---|---|
 | Read other sites | The tool first reads a page | Allow any site, only that site, or block |
 | Notifications | The tool calls `Notification.requestPermission()` | Allow or block. Android asks once for the whole app too |
+| Finish after you leave | The tool calls `vivarium.hold()` | Allow or block |
 | Background | The tool asks to be woken on a schedule | Allow or block |
 
 Blocking means the tool is never asked about it again, and its requests fail quietly until you change the answer.
@@ -141,6 +142,10 @@ new Notification('Back in stock', {
 });
 vivarium.onNotificationClick(({ tag, action, data }) => { /* the tool was opened by a tap */ });
 
+// Finish something after the user leaves the app. Call it while the tool is on screen.
+const hold = await vivarium.hold('Exporting', { onStop: () => { /* Stop was tapped, or time ran out */ } });
+hold.release();                                         // as soon as it's done
+
 // Background.
 await vivarium.wake.every(60);          // minutes, 15 at least
 vivarium.onWake(async ({ network }) => { /* runs on schedule, even with the app closed */ });
@@ -153,6 +158,12 @@ vivarium.headless;                      // true while running in the background
 ```
 
 Failed calls reject with an error whose `code` is one of `not-allowed`, `blocked-host`, `bad-url`, `network`, `timeout`, `blocked` (notifications are off in Android) or `unsupported`.
+
+### Finishing after you leave, in practice
+
+Android freezes an app a few seconds after it goes out of sight, and whatever it was downloading dies with it. `vivarium.hold()` keeps Vivarium awake until the tool releases it, so a download or a long export gets to the end. The tool runs in the same place as before, nothing is reloaded.
+
+A quiet notification with a **Stop** button shows while it lasts. Android 12 and up only show it after about ten seconds, so short work never flashes one. It ends when the tool releases it, when you close the tool, on Stop, or after 20 minutes.
 
 ### Background, in practice
 
@@ -250,6 +261,7 @@ native/Abilities.java       reading other sites (fetch, render)
 native/Notifier.java        notifications, one channel per tool
 native/WakeJob.java         the background schedule
 native/WakeRunner.java      runs one tool in a hidden WebView
+native/HoldService.java     lets the open tool finish after you leave
 native/WebGpu.java          the experimental WebGPU switch
 native/MainActivity.java
 assets/                     icon and splash sources

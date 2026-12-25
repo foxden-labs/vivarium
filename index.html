@@ -445,8 +445,8 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
   let lib = { v: 1, sort: 'recent', tools: [] };
   /* tool: { id, name, title, size, hash, icon, accent, added, updated,
              opened, opens, usage, immersive, grants, iconFor }
-     grants: { sites: 'any' | [hosts] , sitesBlocked, notifications, background }
-             notifications and background are 'granted' or 'denied'. */
+     grants: { sites: 'any' | [hosts] , sitesBlocked, notifications, background, hold }
+             the last three are 'granted' or 'denied'. */
 
   async function loadLibrary() {
     try {
@@ -631,6 +631,7 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     keys: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="4" y="10" width="16" height="10"/><path d="M8 10V6h8v4M12 14v2"/></svg>',
     run: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M8 5l10 7-10 7z"/></svg>',
     gpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="6" y="6" width="12" height="12"/><path d="M10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>',
+    door: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 20h16M7 20V4h7v16M14 6h4v14M11 12h.5"/></svg>',
     battery: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="3" y="7" width="16" height="10"/><path d="M21 10v4M6 10v4M9 10v4"/></svg>'
   };
   const ico = (k) => svgEl(ICON[k]);
@@ -1464,6 +1465,7 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     if (NATIVE && V) {
       if (S.t.immersive) V.setImmersive({ on: false }).catch(() => {});
       if (S.wake) V.setKeepAwake({ on: false }).catch(() => {});
+      if (S.hold) { S.hold = false; V.holdEnd({ id: S.t.id }).catch(() => {}); }
       V.setOpenTool({ id: null }).catch(() => {});
     } else if (S.wakeSentinel) { try { S.wakeSentinel.release(); } catch (e) {} }
 
@@ -1630,7 +1632,8 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
       sites: g.sites === 'any' ? 'granted' : g.sitesBlocked ? 'denied' : 'prompt',
       notifications: g.notifications === 'granted' ? (osNotify === 'denied' ? 'denied' : 'granted')
         : g.notifications === 'denied' ? 'denied' : 'prompt',
-      background: g.background === 'granted' ? 'granted' : g.background === 'denied' ? 'denied' : 'prompt'
+      background: g.background === 'granted' ? 'granted' : g.background === 'denied' ? 'denied' : 'prompt',
+      hold: g.hold === 'granted' ? 'granted' : g.hold === 'denied' ? 'denied' : 'prompt'
     };
   }
   function siteAllowed(t, host) {
@@ -1649,8 +1652,9 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     else if (Array.isArray(g.sites) && g.sites.length) bits.push(g.sites.length === 1 ? g.sites[0] : g.sites.length + ' sites');
     if (g.notifications === 'granted') bits.push('notifications');
     if (g.background === 'granted') bits.push(wakes[t.id] ? 'wakes every ' + fmtEvery(wakes[t.id].every) : 'background');
+    if (g.hold === 'granted') bits.push('finishes after you leave');
     if (bits.length) return bits.join(' · ');
-    return g.sitesBlocked || g.notifications || g.background ? 'Some blocked' : 'Nothing asked yet';
+    return g.sitesBlocked || g.notifications || g.background || g.hold ? 'Some blocked' : 'Nothing asked yet';
   }
 
   function writeGrants() {
@@ -1767,6 +1771,23 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     return v === 'granted';
   }
 
+  async function askHold(t) {
+    const g = grantsOf(t);
+    if (g.hold === 'granted') return true;
+    if (g.hold === 'denied') return false;
+    if (!toolSt || toolSt.t !== t) return false;
+    const v = await popup('Finish after you leave', permitBody(t, 'door',
+      t.name + ' wants to finish what it’s doing when you switch apps or lock the phone.',
+      'Android would freeze it otherwise. It stays open only until it’s done, 20 minutes at most, with a Stop button in a quiet notification.'),
+      [{ label: 'Allow', value: 'granted', kind: 'primary' }, { label: 'Block', value: 'denied' }],
+      { accent: t.accent || 'var(--fox)' });
+    if (!v) return false;
+    g.hold = v;
+    grantsChanged(t);
+    haptic(12);
+    return v === 'granted';
+  }
+
   const clampWake = (m) => Math.max(MIN_WAKE, Math.min(MAX_WAKE, Math.round(+m || 60)));
 
   async function systemNotify(ask) {
@@ -1839,6 +1860,7 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
       case 'request': {
         if (a.name === 'notifications') await permit(() => askNotify(t));
         else if (a.name === 'background') await permit(() => askBackground(t, a.minutes));
+        else if (a.name === 'hold') await permit(() => askHold(t));
         else if (a.name === 'sites') {
           let host = null;
           if (a.host) { try { host = new URL(/^https?:/i.test(a.host) ? a.host : 'https://' + a.host).hostname; } catch (e) {} }
@@ -1846,6 +1868,19 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
         } else throw failWith('unsupported', 'no such permission');
         const p = permsOf(t);
         return { state: a.name === 'sites' && a.host && siteAllowed(t, bareHost(a.host)) ? 'granted' : p[a.name], perms: p };
+      }
+      case 'hold': {
+        if (!a.on) {
+          if (S.hold && NATIVE && V) await V.holdEnd({ id: t.id });
+          S.hold = false;
+          return {};
+        }
+        if (!await permit(() => askHold(t))) throw failWith('not-allowed', 'may not run after you leave');
+        native();
+        if (toolSt !== S) throw failWith('failed', 'the tool is closed');
+        await V.holdStart({ id: t.id, text: String(a.text || '').slice(0, 80) });
+        S.hold = true;
+        return {};
       }
       case 'wake-every': {
         const m = clampWake(a.minutes);
@@ -1942,7 +1977,14 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
       V.openBatterySettings().catch(() => {});
     }, 'danger'));
 
-    const any = g.sites || g.sitesBlocked || g.notifications || g.background;
+    const hOn = g.hold === 'granted';
+    const holdRow = row('door', 'Finish after you leave', hOn ? 'Allowed, 20 minutes at most' : g.hold === 'denied' ? 'Blocked' : 'Not asked yet', () => {
+      g.hold = hOn ? 'denied' : 'granted';
+      grantsChanged(t);
+      again();
+    }, hOn ? 'on' : '', sw());
+
+    const any = g.sites || g.sitesBlocked || g.notifications || g.background || g.hold;
     openSheet([
       el('div', { class: 'sheet-head' },
         el('div', { class: 'sheet-icon' }, iconNode(t)),
@@ -1950,7 +1992,7 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
           el('div', { class: 'sheet-title' }, 'Permissions'),
           el('div', { class: 'sheet-host' }, t.name + ' · ' + t.id + HOST_SUFFIX))),
       el('div', { style: { borderTop: '1px solid var(--line-soft)' } },
-        sitesRow, notifyRow, wakeRow, ...extra,
+        sitesRow, notifyRow, holdRow, wakeRow, ...extra,
         any ? row('wipe', 'Reset permissions', 'Forget every answer; it asks again', async () => {
           t.grants = {};
           delete wakes[t.id];
@@ -2030,6 +2072,14 @@ html.tool-up { overflow: hidden; overscroll-behavior: none; }
     if (V && V.addListener) V.addListener('wake', (d) => {
       const S = toolSt;
       if (S && S.ready && d && S.t.id === d.id) tell(S, { t: 'wake', reason: d.reason || 'schedule', network: d.network || null });
+    });
+
+    // Stop in the "finishing up" notification, or its time ran out.
+    if (V && V.addListener) V.addListener('holdStop', (d) => {
+      const S = toolSt;
+      if (!S || !d || S.t.id !== d.id) return;
+      S.hold = false;
+      tell(S, { t: 'hold-stop' });
     });
 
     App.getLaunchUrl().then((r) => { openLinkUrl(r && r.url); }).catch(() => {});
