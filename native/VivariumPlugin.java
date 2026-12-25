@@ -45,6 +45,7 @@ import org.json.JSONObject;
  *   fetchPage, renderPage                 read other sites (Abilities)
  *   postNotification, closeNotification   notifications (Notifier)
  *   setWake, clearWake, getWakes, wakeNow  background wake-ups (WakeJob)
+ *   holdStart, holdEnd                     finish after you leave (HoldService)
  */
 @CapacitorPlugin(
     name = "Vivarium",
@@ -192,10 +193,42 @@ public class VivariumPlugin extends Plugin {
         call.resolve();
     }
 
+    /* ----- finishing after you leave ----- */
+
+    @PluginMethod
+    public void holdStart(PluginCall call) {
+        String id = call.getString("id");
+        if (!okId(id)) { call.reject("bad id", "bad-id"); return; }
+        String text = call.getString("text", "");
+        try {
+            HoldService.begin(getContext(), id, text.length() > 80 ? text.substring(0, 80) : text);
+            call.resolve();
+        } catch (Exception e) {
+            HoldService.end(id);
+            call.reject("Android said no", "failed");
+        }
+    }
+
+    @PluginMethod
+    public void holdEnd(PluginCall call) {
+        HoldService.end(call.getString("id"));
+        call.resolve();
+    }
+
+    /** Stop was tapped in the notification, or the time ran out. */
+    static void holdStopped(String id) {
+        VivariumPlugin p = instance;
+        if (p == null) return;
+        JSObject d = new JSObject();
+        d.put("id", id);
+        p.notifyListeners("holdStop", d);
+    }
+
     @PluginMethod
     public void setOpenTool(PluginCall call) {
         String id = call.getString("id");
         openTool = okId(id) ? id : null;
+        if (openTool == null) HoldService.end(null);
         // The shelf's scrollbar is drawn by the WebView itself, so a swipe that
         // a tool doesn't use can still flash it over the tool. Off while one is up.
         final boolean bars = openTool == null;

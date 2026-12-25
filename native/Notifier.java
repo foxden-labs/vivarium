@@ -227,7 +227,7 @@ final class Notifier {
     };
     private static Bitmap markBmp;
 
-    private static synchronized Bitmap mark() {
+    static synchronized Bitmap mark() {
         if (markBmp != null) return markBmp;
         int cell = 8, w = 11, h = 10, pad = cell;
         Bitmap bmp = Bitmap.createBitmap(w * cell + pad * 2, h * cell + pad * 2 + cell * 2, Bitmap.Config.ARGB_8888);
