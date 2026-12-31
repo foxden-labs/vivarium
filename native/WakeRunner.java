@@ -138,9 +138,12 @@ final class WakeRunner {
                     answer.ok(v);
                     break;
                 }
-                case "network":
-                    answer.ok(Abilities.network(app));
+                case "network": {
+                    JSONObject v = Abilities.network(app);
+                    v.put("render", Abilities.canRender());
+                    answer.ok(v);
                     break;
+                }
                 case "fetch":
                 case "render": {
                     String host = Uri.parse(args.optString("url", "")).getHost();
