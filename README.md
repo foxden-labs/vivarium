@@ -153,7 +153,7 @@ await vivarium.wake.get();              // { every, last, next }
 await vivarium.wake.stop();
 
 vivarium.permission('sites');           // 'granted' | 'denied' | 'prompt'
-await vivarium.network();               // { online, metered, wifi }
+await vivarium.network();               // { online, metered, wifi, render }
 vivarium.headless;                      // true while running in the background
 ```
 
